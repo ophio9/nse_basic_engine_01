@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NSE Research Workbench</title>
+<meta name="claude:search" content="Stock research workbench for Nairobi Securities Exchange (NSE Kenya) equities. Import prices, dividends, corporate actions and financials as CSV, then view charts, ratios, an undervaluation screener, Graham and DCF valuation sandboxes and a printable tear sheet. Resembles a lightweight equity research terminal.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f7f7f4;--fg:#1c1c1a;--mut:#6b6b66;--card:#fff;--bd:#dcdcd5;--ac:#0f6b4f;--ac2:#b5452b;--warn:#b8860b}
+:root:not([data-theme="light"]){}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#151614;--fg:#ececE6;--mut:#9a9a92;--card:#1f201e;--bd:#33342f;--ac:#3fbf93;--ac2:#e5805f;--warn:#e0b040}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#151614;--fg:#ececE6;--mut:#9a9a92;--card:#1f201e;--bd:#33342f;--ac:#3fbf93;--ac2:#e5805f;--warn:#e0b040}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:14px 16px 6px}h1{font-size:18px;margin:0}h1 small{color:var(--mut);font-weight:400;font-size:12px;margin-left:6px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:6px 16px;align-items:center}
+select,input,textarea,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:5px 8px}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+nav{display:flex;gap:2px;padding:0 16px;overflow-x:auto;border-bottom:1px solid var(--bd)}
+nav button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;color:var(--mut);white-space:nowrap}
+nav button.on{color:var(--fg);border-color:var(--ac)}
+main{padding:14px 16px;max-width:1000px;margin:auto}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+.card h3{margin:0 0 8px;font-size:14px}.mut{color:var(--mut);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.k{background:var(--bg);border-radius:8px;padding:8px}.k b{display:block;font-size:16px}
+.w{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}
+.warn{color:var(--warn)}.bad{color:var(--ac2)}.good{color:var(--ac)}
+textarea{width:100%;min-height:90px;font-family:ui-monospace,monospace;font-size:12px}
+svg{width:100%;height:auto;display:block}svg text{fill:var(--mut);font-size:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}.row label{font-size:12px;color:var(--mut)}
+pre{white-space:pre-wrap;font-size:12px;margin:0}
+@media print{header,.bar,nav,.noprint{display:none!important}.card{border:0}}
+</style></head><body>
+<header><h1>NSE Research Workbench<small>KES · Nairobi Securities Exchange · foundation build</small></h1></header>
+<div class="bar"><select id="sec"></select><select id="tk"></select><select id="rng"><option>1Y</option><option>3Y</option><option>5Y</option><option>10Y</option><option selected>Max</option></select></div>
+<nav id="nav"></nav><main id="m"></main>
+<script>
+const U=[["SCOM","Safaricom","Telecommunications & Technology"],["EQTY","Equity Group","Banking"],["KCB","KCB Group","Banking"],["COOP","Co-operative Bank","Banking"],["NCBA","NCBA Group","Banking"],["ABSA","Absa Bank Kenya","Banking"],["SCBK","Standard Chartered Kenya","Banking"],["DTK","Diamond Trust Bank","Banking"],["IMH","I&M Group","Banking"],["SBIC","Stanbic Holdings","Banking"],["EABL","East African Breweries","Manufacturing & Allied"],["BAT","BAT Kenya","Manufacturing & Allied"],["KEGN","KenGen","Energy & Petroleum"],["KPLC","Kenya Power","Energy & Petroleum"],["TOTL","TotalEnergies Marketing Kenya","Energy & Petroleum"],["BAMB","Bamburi Cement","Construction & Allied"],["KNRE","Kenya Re","Insurance"],["JUB","Jubilee Holdings","Insurance"],["CIC","CIC Insurance","Insurance"],["KQ","Kenya Airways","Commercial & Services"],["NMG","Nation Media Group","Commercial & Services"],["SASN","Sasini","Agricultural"],["KUKZ","Kakuzi","Agricultural"],["ICDC","Centum Investment","Investment"],["GLD","ABSA NewGold ETF","ETF"]];
+const SECT=["All sectors",...new Set(U.map(u=>u[2]))];
+const BANKFIN=s=>s==="Banking"||s==="Insurance";
+let TAXR=0.30,API="";let DB={};try{DB=JSON.parse(localStorage.getItem("nse")||"{}")}catch(e){}
+const save=()=>{try{localStorage.setItem("nse",JSON.stringify(DB))}catch(e){}};
+const G=t=>DB[t]||(DB[t]={prices:[],divs:[],fin:[],acts:[]});
+const $=id=>document.getElementById(id);
+const fm=(n,d=2)=>n==null||!isFinite(n)?"n/a":Number(n).toLocaleString("en-KE",{maximumFractionDigits:d,minimumFractionDigits:d});
+const pc=n=>n==null||!isFinite(n)?"n/a":fm(n*100,1)+"%";
+const info=t=>U.find(u=>u[0]===t)||[t,t,""];
+const TEMPL={prices:"date,close,volume\n2024-01-02,0,0",divs:"ex_date,amount,type,book_closure\n2024-03-01,0,final,2024-03-08",acts:"date,type,ratio\n2024-06-01,bonus,2",fin:"year,revenue,gross_profit,operating_profit,net_income,total_assets,total_equity,total_debt,cash,ebitda,interest_expense,op_cash_flow,capex,current_assets,current_liabilities,shares_m\n2023,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0"};
+function csv(txt){const L=txt.trim().split(/\r?\n/).filter(Boolean);const h=L.shift().split(",").map(s=>s.trim().toLowerCase());return L.map(l=>{const c=l.split(",");const o={};h.forEach((k,i)=>{const v=(c[i]||"").trim();o[k]=v!==""&&!isNaN(v)&&!/date|type/.test(k)?+v:v});return o})}
+/* ---------- data layer ---------- */
+function fac(date,acts){let f=1;acts.forEach(a=>{if(a.date>date)f*=a.ratio||1});return f}
+function series(t){const d=G(t);let p=d.prices.filter(x=>x.close>0).map(x=>({d:x.date,c:x.close/fac(x.date,d.acts),v:x.volume||0})).sort((a,b)=>a.d<b.d?-1:1);
+ const r=$("rng").value;if(r!=="Max"&&p.length){const y=+r.slice(0,-1),e=new Date(p[p.length-1].d);e.setFullYear(e.getFullYear()-y);const cut=e.toISOString().slice(0,10);p=p.filter(x=>x.d>=cut)}return p}
+function divsAdj(t){const d=G(t);return d.divs.filter(x=>x.amount>0).map(x=>({...x,a:x.amount/fac(x.ex_date,d.acts)})).sort((a,b)=>a.ex_date<b.ex_date?-1:1)}
+function dpsByYear(t){const o={};divsAdj(t).forEach(x=>{const y=x.ex_date.slice(0,4);o[y]=(o[y]||0)+x.a});return o}
+function sma(a,n){return a.map((_,i)=>i<n-1?null:a.slice(i-n+1,i+1).reduce((s,x)=>s+x,0)/n)}
+function ema(a,n){const k=2/(n+1);let e=null;return a.map(x=>e=e==null?x:x*k+e*(1-k))}
+function liq(t){const p=G(t).prices.filter(x=>x.close>0).sort((a,b)=>a.date<b.date?-1:1).slice(-250);if(!p.length)return{flags:["No price data loaded"],z:null};
+ const z=p.filter(x=>!x.volume).length/p.length;const age=(Date.now()-new Date(p[p.length-1].date))/864e5;const f=[];
+ if(z>.3)f.push("Thin trading: "+pc(z)+" of the last "+p.length+" sessions had zero volume");if(age>14)f.push("Stale price: last quote is "+Math.round(age)+" days old");return{flags:f,z}}
+function metrics(t){const d=G(t),fin=[...d.fin].sort((a,b)=>a.year-b.year),f=fin[fin.length-1];const all=series0(t);const px=all.length?all[all.length-1].c:null;
+ if(!f)return{px,rows:[]};const bank=BANKFIN(info(t)[2]);const dps=dpsByYear(t)[f.year];const eps=f.shares_m?f.net_income/f.shares_m:null,bv=f.shares_m?f.total_equity/f.shares_m:null;
+ const mc=px&&f.shares_m?px*f.shares_m:null,fcf=f.op_cash_flow!=null?f.op_cash_flow-(f.capex||0):null;const ev=mc!=null?mc+(f.total_debt||0)-(f.cash||0):null;
+ const R=[];const add=(n,v,fx,u)=>R.push({n,v,fx,u});
+ add("ROE",f.total_equity?f.net_income/f.total_equity:null,"Net income ÷ year-end equity","pct");add("ROA",f.total_assets?f.net_income/f.total_assets:null,"Net income ÷ total assets","pct");
+ if(!bank)add("ROIC",(f.total_equity+(f.total_debt||0)-(f.cash||0))?f.operating_profit*(1-TAXR)/(f.total_equity+f.total_debt-f.cash):null,"Op. profit × (1−"+fm(TAXR*100,0)+"% tax) ÷ (equity+debt−cash)","pct");
+ add("Gross margin",f.revenue?f.gross_profit/f.revenue:null,"Gross profit ÷ revenue","pct");add("Operating margin",f.revenue?f.operating_profit/f.revenue:null,"Operating profit ÷ revenue","pct");add("Net margin",f.revenue?f.net_income/f.revenue:null,"Net income ÷ revenue","pct");
+ add("EPS (KES)",eps,"Net income ÷ shares (m)","n");add("BVPS (KES)",bv,"Equity ÷ shares (m)","n");add("P/E",eps>0&&px?px/eps:null,"Latest price ÷ EPS","x");add("P/B",bv>0&&px?px/bv:null,"Latest price ÷ BVPS","x");
+ add("Earnings yield",eps&&px?eps/px:null,"EPS ÷ price","pct");add("Dividend yield",dps!=null&&px?dps/px:null,"FY adj. DPS ("+(dps!=null?fm(dps):"n/a")+") ÷ price","pct");add("Payout ratio",dps!=null&&eps>0?dps/eps:null,"DPS ÷ EPS","pct");
+ if(bank){add("Debt-to-equity","n/a – bank/insurer","Deposits/policy liabilities are operating funding; use regulatory capital ratios (CBK/IRA) instead","s");}
+ else{add("EV/EBITDA",ev&&f.ebitda>0?ev/f.ebitda:null,"(Mkt cap + debt − cash) ÷ EBITDA","x");add("Debt-to-equity",f.total_equity?(f.total_debt||0)/f.total_equity:null,"Total debt ÷ equity","x");add("Interest coverage",f.interest_expense?f.operating_profit/f.interest_expense:null,"Operating profit ÷ interest expense","x");add("Current ratio",f.current_liabilities?f.current_assets/f.current_liabilities:null,"Current assets ÷ current liabilities","x");add("Free cash flow (KES m)",fcf,"Operating cash flow − capex","n0");add("Cash conversion",f.net_income>0&&f.op_cash_flow!=null?f.op_cash_flow/f.net_income:null,"Operating cash flow ÷ net income","x")}
+ const g={};R.forEach(r=>g[r.n]=r.v);return{px,fy:f.year,rows:R,g,eps,bv,fcf,bank,f,mc}}
+function series0(t){const d=G(t);return d.prices.filter(x=>x.close>0).map(x=>({d:x.date,c:x.close/fac(x.date,d.acts)})).sort((a,b)=>a.d<b.d?-1:1)}
+const fv=r=>r.u==="pct"?pc(r.v):r.u==="x"?(r.v==null?"n/a":fm(r.v)+"×"):r.u==="s"?r.v:r.u==="n0"?fm(r.v,0):fm(r.v);
+/* ---------- charts (inline SVG) ---------- */
+function line(lbl,sets,{h=220,title=""}={}){const W=800,pad=36;const all=sets.flatMap(s=>s.v).filter(x=>x!=null);if(!all.length)return'<p class="mut">No data to chart.</p>';
+ const mn=Math.min(...all),mx=Math.max(...all),n=lbl.length,X=i=>pad+(W-pad-8)*i/Math.max(1,n-1),Y=v=>h-22-(h-34)*(v-mn)/((mx-mn)||1);
+ const cols=["var(--ac)","var(--ac2)","var(--warn)"];let s=`<svg viewBox="0 0 ${W} ${h}"><text x="${pad}" y="10">${title}</text>`;
+ [0,.5,1].forEach(q=>{const v=mn+(mx-mn)*q;s+=`<line x1="${pad}" x2="${W-8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--bd)"/><text x="2" y="${Y(v)+3}">${fm(v,v>100?0:2)}</text>`});
+ sets.forEach((st,k)=>{let d="";st.v.forEach((v,i)=>{if(v!=null)d+=(d?"L":"M")+X(i).toFixed(1)+","+Y(v).toFixed(1)});s+=`<path d="${d}" fill="none" stroke="${cols[k]}" stroke-width="${k?1.2:1.6}"/>`});
+ (sets.mk||[]).forEach(m=>{s+=`<path d="M${X(m.i)-3},${h-14}l3,-7l3,7z" fill="var(--warn)"><title>${m.t}</title></path>`});
+ s+=`<text x="${pad}" y="${h-2}">${lbl[0]}</text><text x="${W-60}" y="${h-2}">${lbl[n-1]}</text>`;sets.forEach((st,k)=>s+=`<text x="${W-140}" y="${10+k*11}" style="fill:${cols[k]}">${st.n||""}</text>`);return s+"</svg>"}
+function bars(lbl,v,title,dec=2){const W=800,h=200,pad=36;const mx=Math.max(...v.map(x=>x||0),0),mn=Math.min(...v.map(x=>x||0),0);if(!v.length)return'<p class="mut">No data.</p>';
+ const bw=(W-pad-8)/v.length,Y=x=>h-24-(h-38)*(x-mn)/((mx-mn)||1);let s=`<svg viewBox="0 0 ${W} ${h}"><text x="${pad}" y="10">${title}</text><line x1="${pad}" x2="${W-8}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--bd)"/>`;
+ v.forEach((x,i)=>{if(x==null)return;const y=Y(Math.max(x,0)),y0=Y(0);s+=`<rect x="${pad+i*bw+bw*.15}" y="${Math.min(y,Y(x))}" width="${bw*.7}" height="${Math.abs(Y(x)-y0)}" fill="${x<0?"var(--ac2)":"var(--ac)"}"/><text x="${pad+i*bw+bw*.15}" y="${h-10}">${lbl[i]}</text><text x="${pad+i*bw+bw*.15}" y="${Math.min(y,Y(x))-2}">${fm(x,dec)}</text>`});return s+"</svg>"}
+function volbars(v){const W=800,h=60,mx=Math.max(...v,1),bw=(W-44)/v.length;return`<svg viewBox="0 0 ${W} ${h}">`+v.map((x,i)=>`<rect x="${36+i*bw}" y="${h-x/mx*(h-4)}" width="${Math.max(bw-.3,.5)}" height="${x/mx*(h-4)}" fill="var(--mut)" opacity=".5"/>`).join("")+"</svg>"}
+function dsample(p,max=400){if(p.length<=max)return p;const st=p.length/max;return Array.from({length:max},(_,i)=>p[Math.floor(i*st)]).concat(p[p.length-1])}
+/* ---------- views ---------- */
+const T=()=>$("tk").value;let tab="data";
+const TABS={data:"Data",charts:"Charts",ratios:"Ratios",screen:"Screener",val:"Valuation",rep:"Research & report",ai:"AI research",arch:"Architecture"};
+function ldBanner(t){const l=liq(t);return l.flags.length?`<div class="card warn"><b>Liquidity / data flags:</b> ${l.flags.join(" · ")}</div>`:""}
+function vData(){const t=T(),d=G(t);const cnt=k=>d[k].length;return`<div class="card"><h3>Import data for ${t} – ${info(t)[1]}</h3><p class="mut">No market data ships with this app and none is invented. Paste or upload CSVs from NSE, the company’s CMA-filed results, or your data vendor. Prices in KES. Financial statements in KES millions. Corporate actions use ratio = new shares per old share (e.g. 2 for a 1-for-1 bonus); earlier prices and dividends are divided by the ratio to give adjusted series.</p>
+<div class="row"><select id="kind"><option value="prices">Prices (date,close,volume)</option><option value="divs">Dividends</option><option value="acts">Splits / bonus issues</option><option value="fin">Financials (annual)</option></select><button onclick="tpl()">Template</button><input type="file" id="fl" accept=".csv,.txt"></div>
+<textarea id="ta" placeholder="Paste CSV with header row…"></textarea>
+<div class="row"><button class="p" onclick="imp(false)">Import (replace)</button><button onclick="imp(true)">Append</button><button onclick="clr()">Clear ${t}</button><button onclick="clrAll()">Clear all</button></div>
+<p class="mut">Loaded for ${t}: ${cnt("prices")} price rows · ${cnt("divs")} dividends · ${cnt("acts")} corporate actions · ${cnt("fin")} financial years. Stored only in this browser.</p></div>${ldBanner(t)}
+<div class="card"><h3>Coverage across universe</h3><div class="w"><table><tr><th>Ticker</th><th>Name</th><th>Sector</th><th>Prices</th><th>Divs</th><th>FY</th></tr>${U.map(u=>`<tr><td>${u[0]}</td><td>${u[1]}</td><td>${u[2]}</td><td>${G(u[0]).prices.length||"–"}</td><td>${G(u[0]).divs.length||"–"}</td><td>${G(u[0]).fin.length||"–"}</td></tr>`).join("")}</table></div><p class="mut">Ticker list is a starting universe; verify against the current NSE listing and edit the U array.</p></div>`}
+function tpl(){$("ta").value=TEMPL[$("kind").value]}
+$_f=null;
+function imp(app){try{const k=$("kind").value,rows=csv($("ta").value);const d=G(T());const key=k;d[key]=app?d[key].concat(rows):rows;
+ if(k==="prices")d.prices=d.prices.map(r=>({date:r.date,close:r.close,volume:r.volume||0}));save();render()}catch(e){alert("Could not parse CSV: "+e.message)}}
+function clr(){DB[T()]={prices:[],divs:[],fin:[],acts:[]};save();render()}function clrAll(){DB={};save();render()}
+function vCharts(){const t=T(),p=dsample(series(t)),m=metrics(t);if(!p.length)return`<div class="card">Load price data for ${t} first (Data tab).</div>`;
+ const c=p.map(x=>x.c),lb=p.map(x=>x.d);const sets=[{n:"Close (adj.)",v:c}];const useS=$("sm")?.checked!==false,useE=$("em")?.checked;if(useS){sets.push({n:"SMA 50",v:sma(c,50)})}if(useE){sets.push({n:"EMA 20",v:ema(c,20)})}
+ sets.mk=divsAdj(t).map(x=>({i:lb.findIndex(d=>d>=x.ex_date),t:"Ex-div "+x.ex_date+": KES "+fm(x.a)})).filter(x=>x.i>=0);const ret=c[c.length-1]/c[0]-1;
+ const dy=dpsByYear(t),yrs=Object.keys(dy).sort(),fin=[...G(t).fin].sort((a,b)=>a.year-b.year);const bank=BANKFIN(info(t)[2]);
+ const pe=fin.map(f=>f.shares_m&&f.net_income>0?(series0(t).filter(x=>x.d.slice(0,4)==f.year).pop()||{}).c/(f.net_income/f.shares_m):null);
+ return`<div class="card"><div class="row"><b>${t} price (KES, split/bonus-adjusted)</b><label><input type="checkbox" id="sm" ${useS?"checked":""} onchange="render()"> SMA50</label><label><input type="checkbox" id="em" ${useE?"checked":""} onchange="render()"> EMA20</label><span class="mut">Return over window: <b class="${ret>=0?"good":"bad"}">${pc(ret)}</b> (price only, excl. dividends) · ▲ = ex-dividend</span></div>${line(lb,sets,{h:240})}${volbars(p.map(x=>x.v))}<p class="mut">Line chart used because the import schema carries close only; add OHLC columns to enable candlesticks.</p></div>
+<div class="card"><h3>Dividend per share by ex-date year (adjusted, KES)</h3>${bars(yrs,yrs.map(y=>dy[y]),"DPS",2)}</div>
+<div class="card"><h3>Fundamentals (KES m)</h3>${fin.length?bars(fin.map(f=>f.year),fin.map(f=>f.revenue),"Revenue",0)+bars(fin.map(f=>f.year),fin.map(f=>f.net_income),"Net income",0)+bars(fin.map(f=>f.year),fin.map(f=>f.total_equity?f.net_income/f.total_equity*100:null),"ROE %",1)+(bank?"":bars(fin.map(f=>f.year),fin.map(f=>f.total_equity?f.total_debt/f.total_equity:null),"Debt-to-equity ×",2))+bars(fin.map(f=>f.year),pe,"P/E at year-end price ×",1):'<p class="mut">No financials loaded.</p>'}</div>`}
+function vRatios(){const t=T(),m=metrics(t);if(!m.rows.length)return`<div class="card">Load financials for ${t} first.</div>`;
+ return ldBanner(t)+`<div class="card"><h3>${t} ratios · FY${m.fy} · price KES ${fm(m.px)}</h3><div class="row"><label>Corporate tax rate % (for ROIC) <input type="number" value="${TAXR*100}" style="width:60px" onchange="TAXR=this.value/100;render()"></label></div><div class="w"><table><tr><th>Metric</th><th>Value</th><th>Formula / basis</th></tr>${m.rows.map(r=>`<tr><td>${r.n}</td><td><b>${fv(r)}</b></td><td class="mut">${r.fx}</td></tr>`).join("")}</table></div>${m.bank?'<p class="mut warn">Bank/insurer: leverage, current ratio and FCF are suppressed as not comparable. Add CBK/IRA capital adequacy and NPL data in a later iteration.</p>':""}</div>`}
+function vScreen(){const v=(i,d)=>$(i)?$(i).value:d;const pe=+v("fpe",15),pb=+v("fpb",1.5),roe=+v("froe",12),dy=+v("fdy",4),nd=+v("fnd",3),fc=$("ffc")?$("ffc").checked:true;
+ const rows=U.map(u=>({u,m:metrics(u[0])})).filter(x=>x.m.rows.length).map(({u,m})=>{const g=m.g,yrs=Object.values(dpsByYear(u[0])).filter(x=>x>0).length;const ck=[g["P/E"]!=null&&g["P/E"]<=pe,g["P/B"]!=null&&g["P/B"]<=pb,g.ROE!=null&&g.ROE*100>=roe,g["Dividend yield"]!=null&&g["Dividend yield"]*100>=dy,yrs>=nd,!fc||m.bank||(m.fcf!=null&&m.fcf>0)];return{u,g,yrs,pass:ck.every(Boolean),n:ck.filter(Boolean).length}}).sort((a,b)=>b.n-a.n);
+ const inp=(i,l,d)=>`<label>${l} <input id="${i}" type="number" step="any" value="${v(i,d)}" style="width:70px" onchange="render()"></label>`;
+ return`<div class="card"><h3>Undervalued / quality screener</h3><div class="row">${inp("fpe","P/E ≤",15)}${inp("fpb","P/B ≤",1.5)}${inp("froe","ROE % ≥",12)}${inp("fdy","Yield % ≥",4)}${inp("fnd","Dividend yrs ≥",3)}<label><input type="checkbox" id="ffc" ${fc?"checked":""} onchange="render()"> FCF &gt; 0 (non-financials)</label></div>
+<div class="w"><table><tr><th>Ticker</th><th>Sector</th><th>P/E</th><th>P/B</th><th>ROE</th><th>Yield</th><th>Div yrs</th><th>Criteria met</th></tr>${rows.map(r=>`<tr><td><b>${r.u[0]}</b></td><td>${r.u[2]}</td><td>${fm(r.g["P/E"])}</td><td>${fm(r.g["P/B"])}</td><td>${pc(r.g.ROE)}</td><td>${pc(r.g["Dividend yield"])}</td><td>${r.yrs}</td><td class="${r.pass?"good":""}">${r.n}/6${r.pass?" ✓ passes":""}</td></tr>`).join("")||'<tr><td colspan="8" class="mut">Load financials + prices for at least one ticker.</td></tr>'}</table></div><p class="mut">Thresholds are screens, not signals. Compare within sector: banks structurally trade at lower P/B than consumer staples.</p></div>`}
+function vVal(){const t=T(),m=metrics(t);if(!m.rows.length)return`<div class="card">Load financials for ${t} first.</div>`;const v=(i,d)=>$(i)?+$(i).value:d;
+ const g=v("vg",8),tg=v("vt",5),rf=$("vrf")&&$("vrf").value!==""?+$("vrf").value:NaN,r=rf+v("vb",1)*v("ve",6),pe=v("vp",10),base=m.bank?m.f.net_income:(m.fcf??m.f.net_income),sh=m.f.shares_m;let dcf=null;
+ if(sh&&base>0&&r>tg){let pv=0,c=base;for(let y=1;y<=5;y++){c*=1+g/100;pv+=c/Math.pow(1+r/100,y)}const tv=c*(1+tg/100)/((r-tg)/100);dcf=(pv+tv/Math.pow(1+r/100,5))/sh}
+ const gr=m.eps>0&&m.bv>0?Math.sqrt(22.5*m.eps*m.bv):null,mp=m.eps>0?pe*m.eps:null;const px=m.px;const row=(n,x,fx)=>`<tr><td>${n}</td><td><b>${fm(x)}</b></td><td>${x&&px?`<span class="${x>px?"good":"bad"}">${pc(x/px-1)}</span>`:"n/a"}</td><td class="mut">${fx}</td></tr>`;
+ const inp=(i,l,d)=>`<label>${l} <input id="${i}" type="number" step="any" value="${v(i,d)}" style="width:70px" onchange="render()"></label>`;
+ return`<div class="card"><h3>${t} valuation sandbox · price KES ${fm(px)} · FY${m.fy}</h3><div class="row">${inp("vg","5y growth %",8)}${inp("vt","Terminal g %",5)}<label>Risk-free % (enter current KE 10-yr bond yield) <input id="vrf" type="number" step="any" value="${$("vrf")?$("vrf").value:""}" style="width:70px" onchange="render()"></label>${inp("vb","Beta",1)}${inp("ve","Equity risk premium % (assumption)",6)}${inp("vp","Target P/E",10)}</div>
+<div class="w"><table><tr><th>Method</th><th>Value / share (KES)</th><th>Upside vs price</th><th>Assumptions</th></tr>${row("Graham number",gr,"√(22.5 × EPS × BVPS)")}${row("5-yr DCF",dcf,(m.bank?"Net income":"Free cash flow")+" KES m "+fm(base,0)+", grown "+g+"% for 5y, terminal "+tg+"%, discounted at "+r+"%, ÷ "+fm(sh,0)+"m shares")}${row("Target-multiple",mp,"Target P/E × EPS")}</table></div><p class="mut">Discount rate = risk-free + beta × equity risk premium; DCF shows n/a until you enter a risk-free rate (no default is assumed). Resident dividend withholding tax is 15%, so net yield ≈ gross × 0.85. Illustrative only, not personalised financial advice.</p></div>`}
+function reportHTML(t){const m=metrics(t),i=info(t),p=series0(t),dy=dpsByYear(t),yrs=Object.keys(dy).sort(),l=liq(t);const first=p[0],last=p[p.length-1];
+ const fin=[...G(t).fin].sort((a,b)=>a.year-b.year);const cg=first&&last?Math.pow(last.c/first.c,365/((new Date(last.d)-new Date(first.d))/864e5))-1:null;
+ let h=`<h2>${i[1]} (${t}) – Tear sheet</h2><p class="mut">${i[2]} · NSE Kenya · KES · generated ${new Date().toISOString().slice(0,10)}</p>`;
+ h+=`<h3>1. Historical facts (from loaded data)</h3><ul>`+(first?`<li>Adjusted price ${first.d}: KES ${fm(first.c)} → ${last.d}: KES ${fm(last.c)}; price CAGR ${pc(cg)}.</li>`:"<li>No price history loaded.</li>")+(yrs.length?`<li>Dividends paid in ${yrs.length} years (${yrs[0]}–${yrs[yrs.length-1]}); latest-year adjusted DPS KES ${fm(dy[yrs[yrs.length-1]])}.</li>`:"<li>No dividend history loaded.</li>")+(fin.length?`<li>Revenue KES m ${fm(fin[0].revenue,0)} (FY${fin[0].year}) → ${fm(fin[fin.length-1].revenue,0)} (FY${fin[fin.length-1].year}); net income KES m ${fm(fin[0].net_income,0)} → ${fm(fin[fin.length-1].net_income,0)}.</li>`:"")+`</ul>`;
+ h+=`<h3>2. Calculated metrics (FY${m.fy||"n/a"}, formulas on Ratios tab)</h3>`+(m.rows.length?`<table>${m.rows.map(r=>`<tr><td>${r.n}</td><td>${fv(r)}</td></tr>`).join("")}</table>`:"<p>No financials loaded.</p>");
+ h+=`<h3>3. Charts</h3>`+(p.length?line(dsample(p).map(x=>x.d),[{n:"Close (adj.)",v:dsample(p).map(x=>x.c)}],{h:200}):"")+(yrs.length?bars(yrs,yrs.map(y=>dy[y]),"DPS (KES)"):"");
+ h+=`<h3>4. Data-quality flags</h3><p>${l.flags.length?l.flags.join("; "):"None raised."}</p><h3>5. Commentary</h3><p>Analyst commentary is not auto-generated in this build. Connect the AI pipeline (Architecture tab) to add sourced narrative on growth drivers and risks. This document contains no personalised financial advice.</p>`;return h}
+function vRep(){const t=T(),t2=$("t2")?$("t2").value:"";const cmp=t2&&t2!==t?(()=>{const a=metrics(t),b=metrics(t2),names=[...new Set([...(a.rows||[]),...(b.rows||[])].map(r=>r.n))];return`<div class="card"><h3>Side-by-side: ${t} vs ${t2}</h3><div class="w"><table><tr><th>Metric</th><th>${t}</th><th>${t2}</th></tr>${names.map(n=>{const x=(a.rows||[]).find(r=>r.n===n),y=(b.rows||[]).find(r=>r.n===n);return`<tr><td>${n}</td><td>${x?fv(x):"–"}</td><td>${y?fv(y):"–"}</td></tr>`}).join("")}</table></div></div>`})():"";
+ const ex=[["Ticker","Name","Sector","FY","Price",...["ROE","ROA","P/E","P/B","Dividend yield"]].join(",")].concat(U.map(u=>({u,m:metrics(u[0])})).filter(x=>x.m.rows.length).map(({u,m})=>[u[0],u[1],'"'+u[2]+'"',m.fy,fm(m.px),...["ROE","ROA","P/E","P/B","Dividend yield"].map(k=>m.g[k]==null?"":m.g[k])].join(","))).join("\n");
+ return`<div class="card noprint"><div class="row"><label>Compare with <select id="t2" onchange="render()"><option value="">—</option>${U.map(u=>`<option ${u[0]===t2?"selected":""}>${u[0]}</option>`).join("")}</select></label>${apiBar()}<span>Download: ${["docx","pdf","xlsx","csv"].map(f=>`<a href="${API}/api/report/${t}.${f}?tax=${TAXR}">${f.toUpperCase()}</a>`).join(" · ")} · <a href="${API}/api/report/${t}.docx?ai=true&tax=${TAXR}">DOCX + AI commentary</a> · <a href="${API}/api/chart/${t}.png">Chart PNG</a> · <a href="${API}/api/chart/${t}.svg">SVG</a></span> <span class="mut">Downloads need the backend; in the hosted preview use Export → PDF.</span></div></div>${cmp}<div class="card">${reportHTML(t)}</div><div class="card noprint"><h3>Raw data export (CSV – select all &amp; copy)</h3><textarea readonly>${ex}</textarea></div>`}
+function vArch(){return`<div class="card"><h3>Target architecture (this page = the front-end prototype)</h3><pre>
+FRONTEND   Next.js/React + TypeScript; Lightweight-Charts (candles) + Recharts; TanStack Table for screener.
+BACKEND    FastAPI (Python) – /tickers, /prices/{t}?range, /dividends/{t}, /financials/{t}, /ratios/{t},
+           /screen (POST criteria), /valuation/{t} (POST assumptions), /research (POST question), /reports (POST → job).
+INGESTION  Nightly jobs (Airflow/cron): NSE daily market stats → prices; CMA/NSE announcements + company
+           results PDFs → parsed financials & dividends (human-verified queue); corporate-action adjuster.
+DATABASE   PostgreSQL (+ TimescaleDB for prices). Tables below. Every row carries source, as_of, verified flag.
+AI         RAG: embed filings/announcements in pgvector; tools = ratio/price/dividend SQL functions. LLM must cite
+           period + filing date, and label every statement FACT / CALCULATED / ESTIMATE / COMMENTARY.
+EXPORT     Report service: Jinja → HTML → WeasyPrint (PDF); python-docx (DOCX); openpyxl (XLSX); charts via
+           matplotlib/Plotly-kaleido to PNG/SVG.
+</pre></div><div class="card"><h3>Schema</h3><pre>
+company(ticker PK, name, sector, is_etf, isin, listed_on, status)
+price_daily(ticker, date, open, high, low, close, volume, vwap, source, PRIMARY KEY(ticker,date))
+corp_action(id, ticker, ex_date, type[split|bonus|rights], ratio, source)
+dividend(id, ticker, fiscal_year, kind[interim|final|special], dps_kes, declared, ex_date,
+         book_closure, payment_date, wht_pct, source_doc_url, verified)
+financial(ticker, fiscal_year, period_end, statement[IS|BS|CF], line_item, value_kes_m, source_doc_url, verified,
+          PRIMARY KEY(ticker,fiscal_year,statement,line_item))
+announcement(id, ticker, published_at, title, url, body_embedding vector)
+report(id, ticker_set, kind, params_json, status, file_urls)
+</pre></div><div class="card"><h3>Next steps</h3><p>1) Load real data via the Data tab to validate formulas. 2) Stand up FastAPI + Postgres with the schema above and swap <code>G()</code> for API calls. 3) Add the NSE/CMA ingestion jobs with a verification queue. 4) Add the AI endpoint with citation enforcement. 5) Add bank-specific metrics (NPL ratio, CAR, cost-to-income) and insurer metrics (combined ratio).</p></div>`}
+function apiBar(){return`<div class="row noprint"><label>Backend URL <input value="${API}" placeholder="blank = same origin" style="width:220px" onchange="API=this.value.replace(/[/]$/,'')"></label><button onclick="pull()">Pull from backend</button><button onclick="push()">Push local data</button></div>`}
+async function pull(){try{DB=await(await fetch(API+"/api/all")).json();save();render()}catch(e){alert("Backend not reachable: "+e.message)}}
+function toCSV(r){if(!r.length)return"";const h=Object.keys(r[0]).filter(k=>k!=="ticker");return[h.join(",")].concat(r.map(o=>h.map(k=>String(o[k]??"").replace(/,/g," ")).join(","))).join("\n")}
+async function push(){try{for(const t in DB)for(const k of["prices","divs","acts","fin"])if((DB[t][k]||[]).length)await fetch(`${API}/api/import/${k}/${t}`,{method:"POST",headers:{"Content-Type":"text/csv"},body:toCSV(DB[t][k])});alert("Local data pushed to backend")}catch(e){alert("Push failed: "+e.message)}}
+async function askAI(){const o=$("ao");o.textContent="Working…";try{const r=await fetch(API+"/api/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({question:$("q").value,tickers:[T()]})});o.textContent=(await r.json()).answer}catch(e){o.textContent="Backend not reachable ("+e.message+"). Run the backend project and set the URL above."}}
+function vAI(){const P=["Summarize "+T()+"’s 10-year stock and dividend performance, key growth drivers, and main risks.","Screen NSE banking stocks for high ROE, reasonable P/B, and consistent dividend payouts.","Compare "+T()+" and EQTY side by side on valuation, margins, leverage, and cash flow."];
+ return`<div class="card"><h3>AI research copilot (grounded in your loaded data)</h3>${apiBar()}<p class="mut">Runs on the backend: it retrieves prices, dividends, financials, calculated ratios, liquidity flags and recent announcements from the database, then asks Claude to answer using only that packet. Statements are tagged FACT / CALCULATED / ESTIMATE / COMMENTARY with the period or filing cited. Not personalised financial advice.</p><div class="row">${P.map((p,i)=>`<button onclick="$('q').value=PQS[${i}]">Example ${i+1}</button>`).join("")}</div><textarea id="q" placeholder="Ask an NSE research question…"></textarea><div class="row"><button class="p" onclick="askAI()">Ask</button></div><pre id="ao" class="card" style="margin-top:8px"></pre></div>`}
+const PQS=["Summarize the selected company’s 10-year stock and dividend performance, key growth drivers, and main risks.","Screen NSE banking stocks for high ROE, reasonable P/B, and consistent dividend payouts.","Compare the selected company and EQTY side by side on valuation, margins, leverage, and cash flow."];
+const V={data:vData,charts:vCharts,ratios:vRatios,screen:vScreen,val:vVal,rep:vRep,ai:vAI,arch:vArch};
+function render(){$("nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button class="${k===tab?"on":""}" onclick="tab='${k}';render()">${v}</button>`).join("");$("m").innerHTML=V[tab]();
+ const fl=$("fl");if(fl)fl.onchange=e=>{const f=e.target.files[0];if(f){const r=new FileReader();r.onload=()=>$("ta").value=r.result;r.readAsText(f)}}}
+function fillTk(){$("tk").innerHTML=U.filter(u=>$("sec").value==="All sectors"||u[2]===$("sec").value).map(u=>`<option value="${u[0]}">${u[0]} – ${u[1]}</option>`).join("");render()}
+$("sec").innerHTML=SECT.map(s=>`<option>${s}</option>`).join("");$("sec").onchange=fillTk;$("tk").onchange=render;$("rng").onchange=render;fillTk();
+</script></body></html>
